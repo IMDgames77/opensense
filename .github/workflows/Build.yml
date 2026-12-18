@@ -30,8 +30,8 @@ jobs:
           echo "Resolved toolchain dir: $TC_DIR"
           ls "$TC_DIR"
 
-      - name: Build
-        run: make TOOLCHAIN="$OO_PS4_TOOLCHAIN"
+      - name: Build (debug)
+        run: make TOOLCHAIN="$OO_PS4_TOOLCHAIN" debug
 
       - name: Upload opensense.elf
         uses: actions/upload-artifact@v4
