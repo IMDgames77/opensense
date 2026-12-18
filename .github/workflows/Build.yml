@@ -1,0 +1,40 @@
+name: Build opensense.elf
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang + lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+
+      - name: Download OpenOrbis toolchain
+        run: |
+          set -e
+          API=https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest
+          URL=$(curl -sL "$API" | grep -o '"browser_download_url": *"[^"]*\.tar\.gz"' | head -n1 | sed -E 's/.*"(https[^"]+)"/\1/')
+          echo "Toolchain URL: $URL"
+          mkdir -p /tmp/oo
+          curl -L "$URL" -o /tmp/oo/toolchain.tar.gz
+          tar -xzf /tmp/oo/toolchain.tar.gz -C /tmp/oo
+          # the archive's top-level folder name varies by release; find the
+          # one that actually contains the PS4 headers.
+          TC_DIR=$(dirname "$(find /tmp/oo -type d -name orbis -path '*/include/orbis' | head -n1)")
+          TC_DIR=$(dirname "$TC_DIR")
+          echo "OO_PS4_TOOLCHAIN=$TC_DIR" >> "$GITHUB_ENV"
+          echo "Resolved toolchain dir: $TC_DIR"
+          ls "$TC_DIR"
+
+      - name: Build
+        run: make TOOLCHAIN="$OO_PS4_TOOLCHAIN"
+
+      - name: Upload opensense.elf
+        uses: actions/upload-artifact@v4
+        with:
+          name: opensense.elf
+          path: opensense.elf
