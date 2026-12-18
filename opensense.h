@@ -7,7 +7,10 @@
 // dualsense over sony's ids, plus the thrustmaster pair,
 // so the kernel allowlist scan has both endpoints of the patch
 #define SONY_VID 0x054C
-#define DUALSENSE_PID 0x0CE6
+// NOTE: this fork targets the PS3 SIXAXIS/DualShock 3 pid (0x0268) instead of
+// the DualSense pid (0x0CE6). The macro name is left as DUALSENSE_PID so the
+// rest of the codebase (kernel-patch.c, main.c) needs no further edits.
+#define DUALSENSE_PID 0x0268
 #define TM_VID 0x044F
 #define TM_PID 0x1000
 long os_syscall(long number, long a, long b, long c,
@@ -82,4 +85,7 @@ os_abs_diff_u8(uint8_t a, uint8_t b)
 }
 uint32_t os_ds_crc32(uint8_t prefix, const uint8_t *data, size_t len);
 void os_ds_decode(const uint8_t *data, size_t len, OrbisPadData *pad);
+// DS3 (SIXAXIS) bluetooth input report decoder. report[0] is the report id
+// (0x01); len is the frame length as handed back by BT_IOCTL_GET_REPORT.
+void os_ds3_decode(const uint8_t *report, size_t len, OrbisPadData *pad);
 #endif
