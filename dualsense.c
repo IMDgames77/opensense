@@ -170,3 +170,105 @@ os_ds_decode(const uint8_t *data, size_t len, OrbisPadData *pad)
     if (len == 76)
         decode_touch(pad, data);
 }
+
+/*
+ * DS3 (SIXAXIS) bluetooth input report.
+ *
+ * ================================ IMPORTANT ================================
+ * These offsets come from third-party documentation of the DS3/SIXAXIS HID
+ * report (the same layout used by the Linux hid-sony driver and various
+ * community DS3 tools), NOT from testing against a real console. They have
+ * NOT been verified on real hardware. If sticks, triggers or buttons come out
+ * wrong or swapped once you test this, that is expected on the first try:
+ * build the DEBUG variant (see README/Makefile "debug" target), watch the
+ * klog output, and send the raw bytes it prints back so the offsets below can
+ * be corrected. Nothing here touches kernel memory, so a wrong offset just
+ * means a scrambled controller, not a crashed console.
+ * =============================================================================
+ *
+ * report[0]      report id, 0x01
+ * report[2]      buttons 1: Select,L3,R3,Start,Up,Right,Down,Left (bit0..7)
+ * report[3]      buttons 2: L2,R2,L1,R1,Triangle,Circle,Cross,Square (bit0..7)
+ * report[4]      buttons 3: bit0 = PS
+ * report[6..9]   left X, left Y, right X, right Y (0-255, 128 = centred)
+ * report[18..19] L2 analog, R2 analog (0-255)
+ */
+#define DS3_OFF_BTN1 2
+#define DS3_OFF_BTN2 3
+#define DS3_OFF_BTN3 4
+#define DS3_OFF_LX 6
+#define DS3_OFF_LY 7
+#define DS3_OFF_RX 8
+#define DS3_OFF_RY 9
+#define DS3_OFF_L2 18
+#define DS3_OFF_R2 19
+#define DS3_MIN_LEN 20
+
+void
+os_ds3_decode(const uint8_t *report, size_t len, OrbisPadData *pad)
+{
+    uint8_t b1, b2, b3;
+
+    if (!pad)
+        return;
+    memset(pad, 0, sizeof(*pad));
+    if (!report || len < DS3_MIN_LEN)
+        return;
+
+    b1 = report[DS3_OFF_BTN1];
+    b2 = report[DS3_OFF_BTN2];
+    b3 = report[DS3_OFF_BTN3];
+
+    pad->leftStick.x = report[DS3_OFF_LX];
+    pad->leftStick.y = report[DS3_OFF_LY];
+    pad->rightStick.x = report[DS3_OFF_RX];
+    pad->rightStick.y = report[DS3_OFF_RY];
+    pad->analogButtons.l2 = report[DS3_OFF_L2];
+    pad->analogButtons.r2 = report[DS3_OFF_R2];
+
+    if (b1 & 0x01)
+        pad->buttons |= OS_BUTTON_SHARE;
+    if (b1 & 0x02)
+        pad->buttons |= ORBIS_PAD_BUTTON_L3;
+    if (b1 & 0x04)
+        pad->buttons |= ORBIS_PAD_BUTTON_R3;
+    if (b1 & 0x08)
+        pad->buttons |= ORBIS_PAD_BUTTON_OPTIONS;
+    if (b1 & 0x10)
+        pad->buttons |= ORBIS_PAD_BUTTON_UP;
+    if (b1 & 0x20)
+        pad->buttons |= ORBIS_PAD_BUTTON_RIGHT;
+    if (b1 & 0x40)
+        pad->buttons |= ORBIS_PAD_BUTTON_DOWN;
+    if (b1 & 0x80)
+        pad->buttons |= ORBIS_PAD_BUTTON_LEFT;
+
+    if (b2 & 0x01)
+        pad->buttons |= ORBIS_PAD_BUTTON_L2;
+    if (b2 & 0x02)
+        pad->buttons |= ORBIS_PAD_BUTTON_R2;
+    if (b2 & 0x04)
+        pad->buttons |= ORBIS_PAD_BUTTON_L1;
+    if (b2 & 0x08)
+        pad->buttons |= ORBIS_PAD_BUTTON_R1;
+    if (b2 & 0x10)
+        pad->buttons |= ORBIS_PAD_BUTTON_TRIANGLE;
+    if (b2 & 0x20)
+        pad->buttons |= ORBIS_PAD_BUTTON_CIRCLE;
+    if (b2 & 0x40)
+        pad->buttons |= ORBIS_PAD_BUTTON_CROSS;
+    if (b2 & 0x80)
+        pad->buttons |= ORBIS_PAD_BUTTON_SQUARE;
+
+    if (b3 & 0x01)
+        pad->buttons |= OS_BUTTON_PS;
+
+    // DS3 has no touchpad; Share+Options together stands in for a touch
+    // click so there is still a way to open the PS4's quick menu.
+    if ((pad->buttons & (OS_BUTTON_SHARE | ORBIS_PAD_BUTTON_OPTIONS)) ==
+        (OS_BUTTON_SHARE | ORBIS_PAD_BUTTON_OPTIONS))
+    {
+        pad->buttons &= ~(OS_BUTTON_SHARE | ORBIS_PAD_BUTTON_OPTIONS);
+        pad->buttons |= ORBIS_PAD_BUTTON_TOUCH_PAD;
+    }
+}
