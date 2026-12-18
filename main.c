@@ -1,6 +1,8 @@
 #include "opensense.h"
 #include <orbis/_types/pad.h>
 #include <string.h>
+#include <stdio.h>
+#define DS3_MIN_LEN_MAIN 20
 #define BT_RETRY_US 5000000ull
 #define BT_GAP_SOFT_US 5000000ull
 #define BT_GAP_HARD_US 20000000ull
@@ -60,50 +62,33 @@ static uint8_t s_rumble_seq;
 static bool s_output_ready;
 static bool s_output_force;
 
+#ifdef DEBUG
+static bool s_dbg_raw;
+#endif
+
 static void
 handle_report(const uint8_t *report, size_t length)
 {
-    uint8_t simple[10];
-    const uint8_t *data;
     OrbisPadData pad;
-    size_t data_len;
-    if (length == 78 && report[0] == 0x31)
-    {
-        // The crc travels little endian in the last four bytes
-        uint32_t expected = (uint32_t)report[74] |
-            ((uint32_t)report[75] << 8) |
-            ((uint32_t)report[76] << 16) |
-            ((uint32_t)report[77] << 24);
-        uint32_t computed = os_ds_crc32(0xA1, report, 74);
 
-        if (expected != computed)
+    // DS3 (SIXAXIS) bluetooth input report: id 0x01, see os_ds3_decode in
+    // dualsense.c for the field layout and the caveats around it.
+    if (length < DS3_MIN_LEN_MAIN || report[0] != 0x01)
+    {
+#ifdef DEBUG
+        if (!s_dbg_raw)
         {
-            DBG_ONCE(s_dbg_crc,
-                "bt crc fail expected=0x%08x computed=0x%08x",
-                expected, computed);
-            return;
+            s_dbg_raw = true;
+            char hex[3 * 32 + 1] = {0};
+            size_t n = length < 32 ? length : 32;
+            for (size_t i = 0; i < n; i++)
+                snprintf(hex + i * 3, 4, "%02x ", report[i]);
+            dbg("bt unrecognised report len=%zu id=0x%02x bytes=%s",
+                length, report[0], hex);
         }
-        data = report + 2;
-        data_len = 76;
-    }
-
-    else if (length == 10 && report[0] == 0x01)
-    {
-        memset(simple, 0, sizeof(simple));
-        for (unsigned i = 0; i < 4; i++)
-            simple[i] = report[i + 1];
-        simple[4] = report[8];
-        simple[5] = report[9];
-        simple[7] = report[5];
-        simple[8] = report[6];
-        simple[9] = report[7] & 3;
-        data = simple;
-        data_len = sizeof(simple);
-    }
-    else
+#endif
         return;
-    if ((data[7] & 0x0F) > 8)
-        return;
+    }
 
     uint64_t now = os_time_us();
 
@@ -116,7 +101,7 @@ handle_report(const uint8_t *report, size_t length)
     s_last_input_us = now;
     s_gap_neutral = false;
 
-    os_ds_decode(data, data_len, &pad);
+    os_ds3_decode(report, length, &pad);
     if (!os_vpad_is_open())
         os_vpad_open();
     os_vpad_send_at(&pad, now);
@@ -327,6 +312,18 @@ bt_send_output(uint8_t *out)
 void
 os_bt_send_rumble(uint8_t large, uint8_t small, const uint8_t color[3])
 {
+#ifndef ENABLE_DS3_RUMBLE
+    // DS3's rumble/LED output report has a different, simpler layout (no
+    // CRC, right motor is on/off only) than the DualSense one below, and it
+    // hasn't been verified against real hardware yet. Sending the DualSense
+    // framing to a DS3 would just be ignored or garbled, not harmful, but
+    // it's disabled here until the real DS3 output report is confirmed.
+    // Define ENABLE_DS3_RUMBLE to re-enable this DualSense-shaped path.
+    (void)large;
+    (void)small;
+    (void)color;
+    return;
+#else
     uint8_t out[78];
 
     if (s_bt_fd < 0 || !s_bt_connected || !s_bt_address)
@@ -358,6 +355,7 @@ os_bt_send_rumble(uint8_t large, uint8_t small, const uint8_t color[3])
     out[48] = color[1] > 63 ? 255 : (uint8_t)(color[1] * 4);
     out[49] = color[2] > 63 ? 255 : (uint8_t)(color[2] * 4);
     bt_send_output(out);
+#endif
 }
 
 bool
@@ -392,7 +390,7 @@ main(void)
         bt_ok = bt_rc == 0;
     }
     if (bt_ok)
-        os_notify("OpenSense daemon is ready, connect your Dualsense Controller.");
+        os_notify("OpenSense daemon is ready, connect your PS3 (DS3/SIXAXIS) controller.");
     else
         os_notify("OpenSense daemon is not on? please turn on bluetooth");
     last_bt_attempt = os_time_us();
@@ -416,7 +414,7 @@ main(void)
                     bt_ok = bt_rc == 0;
                 }
                 if (bt_ok)
-                    os_notify("OpenSense daemon is ready, connect your Dualsense Controller.");
+                    os_notify("OpenSense daemon is ready, connect your PS3 (DS3/SIXAXIS) controller.");
             }
             os_usleep(BT_POLL_TIMEOUT_MS * 1000u);
         }
